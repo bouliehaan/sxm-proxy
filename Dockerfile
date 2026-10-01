@@ -73,7 +73,22 @@ WORKDIR /app
 
 # curl purely so the container can health-check itself; the runtime image ships
 # without it.
-RUN apt-get update \
+#
+# Narrowed to `main` first, which is not a micro-optimisation. The base image
+# enables main/universe/restricted/multiverse across noble, -updates, -backports
+# and -security, so an unnarrowed `apt-get update` drags down tens of megabytes
+# of package indices to install one 250 kB package. Measured on the build
+# server: 802s before, 7s after. curl is in main, so nothing else is needed.
+#
+# Guarded like the patch anchors above. If the base image ever moves off this
+# deb822 layout the sed would silently match nothing, quietly restoring the
+# 13-minute path — so fail loudly here instead.
+RUN [ -f /etc/apt/sources.list.d/ubuntu.sources ] \
+      || { echo "APT LAYOUT CHANGED: /etc/apt/sources.list.d/ubuntu.sources is gone — recheck the base image before trusting this narrowing"; exit 1; } \
+ && sed -i 's/^Components: .*/Components: main/' /etc/apt/sources.list.d/ubuntu.sources \
+ && grep -q '^Components: main$' /etc/apt/sources.list.d/ubuntu.sources \
+      || { echo "APT NARROWING FAILED: Components: line did not take"; exit 1; } \
+ && apt-get update \
  && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
 
