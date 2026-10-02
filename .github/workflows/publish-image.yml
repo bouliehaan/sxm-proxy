@@ -41,6 +41,10 @@ jobs:
                   ref: 470b35b44de00514f1fd626b06c56367695c6efc
                   path: sxm-player
 
+            - uses: docker/setup-qemu-action@v3
+              with:
+                  platforms: arm64
+
             - uses: docker/setup-buildx-action@v3
 
             - name: Log in to ghcr.io
@@ -50,14 +54,16 @@ jobs:
                   username: ${{ github.actor }}
                   password: ${{ secrets.GITHUB_TOKEN }}
 
-            # amd64 only: a .NET SDK build under arm64 emulation is not worth the
-            # wall clock, and the boxes this runs on are x86_64.
+            # arm64 too, for a Raspberry Pi. The .NET build itself runs once,
+            # natively, on the runner (the Dockerfile's build stage is pinned to
+            # $BUILDPLATFORM); QEMU only runs the arm64 runtime stage's one apt
+            # install.
             - name: Build and push
               uses: docker/build-push-action@v6
               with:
                   context: .
                   push: true
-                  platforms: linux/amd64
+                  platforms: linux/amd64,linux/arm64
                   tags: |
                       ghcr.io/${{ github.repository }}:${{ steps.version.outputs.value }}
                       ghcr.io/${{ github.repository }}:latest

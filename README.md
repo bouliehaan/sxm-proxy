@@ -16,13 +16,20 @@ of service.
 
 ## Install
 
-Your SiriusXM credentials are the one thing this cannot work out for itself, so
-they go on the same line. Nothing to download, nothing to edit:
+On any Linux box with Docker (if not: `curl -fsSL https://get.docker.com | sudo
+sh`), x86 or 64-bit ARM. Your SiriusXM credentials are the one thing this
+cannot work out for itself, so they go on the same line. Nothing to download,
+nothing to edit:
 
 ```bash
-read -rs SXM_PASSWORD && export SXM_PASSWORD          # keeps it out of your shell history
-SXM_USERNAME=you@example.com docker compose -f oci://ghcr.io/bouliehaan/sxm-proxy:compose up -d
+read -rsp "SiriusXM password: " SXM_PASSWORD && export SXM_PASSWORD
+sudo --preserve-env=SXM_PASSWORD SXM_USERNAME=you@example.com docker compose -f oci://ghcr.io/bouliehaan/sxm-proxy:compose up -d -y
 ```
+
+The first line asks for the password without echoing it or putting it in your
+shell history. `--preserve-env` is what carries it through `sudo`, which
+otherwise starts the command with a clean environment and the password gone.
+Updating is the same two lines with `--pull always` on the end.
 
 Then open `http://<this machine>:7717/ui`, pick a channel, copy its stream URL.
 
@@ -30,9 +37,6 @@ The password is mounted as a secret **file**, not an environment variable, so it
 never appears in `docker inspect`, the container's environment, or the process
 table. The port is **7717** (not 8080 — too commonly taken); override with
 `SXM_PORT` on the same line.
-
-The image is `linux/amd64` only, because upstream's .NET build is. It will not
-run on an arm64 host.
 
 Building it yourself instead of pulling: the Dockerfile compiles from the pinned
 upstream checkout, so fetch that first or the build fails.

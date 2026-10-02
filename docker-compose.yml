@@ -10,6 +10,11 @@
 #
 #   read -rs SXM_PASSWORD && export SXM_PASSWORD
 
+# Fixed, so this is its own project whichever directory the command runs in
+# (left to Compose it is the directory's name, and every samo stack run from ~
+# would share one).
+name: sxm-proxy
+
 services:
   sxm-proxy:
     image: ghcr.io/bouliehaan/sxm-proxy:latest

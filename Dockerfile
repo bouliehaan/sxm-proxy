@@ -7,7 +7,13 @@
 # Build context is the sxm-proxy directory (the parent), not the clone, so the
 # sxm-player/ checkout stays pristine and `git pull` never conflicts.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# The build stage runs on the build machine's own architecture, never under
+# emulation, and its output runs on any: every package here is managed code
+# and the publish below is framework-dependent with no runtime identifier, so
+# the same /app serves amd64 and arm64. Only the runtime stage is per-platform.
+# That is what makes an arm64 image cheap -- the reason it used to be amd64
+# only was the cost of a .NET SDK build under arm64 emulation.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # Restore first against just the project files so dependency layers cache
