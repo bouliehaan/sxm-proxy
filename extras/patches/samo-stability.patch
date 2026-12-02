@@ -1,11 +1,11 @@
 diff --git a/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs b/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
-index a7f7cda..630e78e 100644
+index cc8c5f7..0ffbd14 100644
 --- a/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
 +++ b/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
-@@ -23,8 +23,143 @@ public class HlsSegmentProducer
-     private readonly SegmentFanoutHub _fanout;
-     private CancellationTokenSource? _producerStopCts;
-     private Task? _producerTask;
+@@ -31,8 +31,143 @@ public class HlsSegmentProducer
+     // supplied channelChangedCt instead would miss that signal and misclassify a dying producer
+     // as still active.
+     private CancellationToken _producerCombinedCt;
 +    private CancellationTokenSource? _lingerCts;
 +    private bool _shuttingDown;
      private TaskCompletionSource<bool> _activitySignal = CreateActivitySignal();
@@ -44,7 +44,7 @@ index a7f7cda..630e78e 100644
 +        {
 +            lock (_producerLock)
 +            {
-+                return _producerTask is { IsCompleted: false };
++                return IsProducerLive();
 +            }
 +        }
 +    }
@@ -146,7 +146,7 @@ index a7f7cda..630e78e 100644
      private static TaskCompletionSource<bool> CreateActivitySignal()
          => new(TaskCreationOptions.RunContinuationsAsynchronously);
  
-@@ -44,7 +179,7 @@ public class HlsSegmentProducer
+@@ -52,7 +187,7 @@ public class HlsSegmentProducer
      {
          _player = player ?? throw new ArgumentNullException(nameof(player));
          _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -155,8 +155,8 @@ index a7f7cda..630e78e 100644
      }
  
      /// <summary>
-@@ -61,6 +196,11 @@ public class HlsSegmentProducer
-     {
+@@ -80,6 +215,11 @@ public class HlsSegmentProducer
+ 
          lock (_producerLock)
          {
 +            // A subscriber arrived — call off any pending linger teardown so
@@ -164,10 +164,10 @@ index a7f7cda..630e78e 100644
 +            // racing its shutdown.
 +            CancelLinger();
 +
-             var wasAlreadyActive = _producerTask is { IsCompleted: false };
- 
-             _fanout.Register(listener, writer, clientDisconnectToken);
-@@ -148,9 +288,12 @@ public class HlsSegmentProducer
+             if (IsProducerLive())
+             {
+                 // Genuine attach-to-active-producer case.
+@@ -213,9 +353,12 @@ public class HlsSegmentProducer
                          }
                      }
  
@@ -182,7 +182,7 @@ index a7f7cda..630e78e 100644
                      }
  
                      long segmentSequence = currentMediaSequence;
-@@ -220,6 +363,16 @@ public class HlsSegmentProducer
+@@ -285,6 +428,16 @@ public class HlsSegmentProducer
          }
          finally
          {
@@ -199,7 +199,7 @@ index a7f7cda..630e78e 100644
              _fanout.CompleteAll(completionError);
  
              lock (_producerLock)
-@@ -227,6 +380,7 @@ public class HlsSegmentProducer
+@@ -292,6 +445,7 @@ public class HlsSegmentProducer
                  _producerStopCts?.Dispose();
                  _producerStopCts = null;
                  _producerTask = null;
@@ -207,12 +207,12 @@ index a7f7cda..630e78e 100644
              }
  
              _logger.LogInformation("Shared HLS segment producer has stopped.");
-@@ -244,10 +398,56 @@ public class HlsSegmentProducer
+@@ -309,10 +463,56 @@ public class HlsSegmentProducer
                  return;
              }
  
 -            _producerStopCts?.Cancel();
-+            if (_shuttingDown || _producerTask is not { IsCompleted: false })
++            if (_shuttingDown || !IsProducerLive())
 +            {
 +                return;
 +            }
@@ -262,7 +262,7 @@ index a7f7cda..630e78e 100644
 +        _lingerCts = null;
 +    }
 +
-     private async Task<byte[]?> FetchAndDecryptSegment(
+     internal async Task<byte[]?> FetchAndDecryptSegment(
          string channelId,
          Func<Task<ChannelItemData>> channelProvider,
 diff --git a/SXMPlayer.Client/Services/Icecast/IcyStreamWriter.cs b/SXMPlayer.Client/Services/Icecast/IcyStreamWriter.cs
@@ -507,7 +507,7 @@ index 1664503..f88705b 100644
          public void Complete(Exception? error = null)
          {
 diff --git a/SXMPlayer.Client/Services/IcecastStreamer.cs b/SXMPlayer.Client/Services/IcecastStreamer.cs
-index 5ce05bc..df5e379 100644
+index 3bd56e9..2db087b 100644
 --- a/SXMPlayer.Client/Services/IcecastStreamer.cs
 +++ b/SXMPlayer.Client/Services/IcecastStreamer.cs
 @@ -38,6 +38,32 @@ public class IcecastStreamer
@@ -557,7 +557,7 @@ index 5ce05bc..df5e379 100644
  
      /// <summary>
 diff --git a/SXMPlayer.Client/SiriusXMPlayer.cs b/SXMPlayer.Client/SiriusXMPlayer.cs
-index 5a1efdf..87f9cae 100644
+index 06515e9..2777d99 100644
 --- a/SXMPlayer.Client/SiriusXMPlayer.cs
 +++ b/SXMPlayer.Client/SiriusXMPlayer.cs
 @@ -13,7 +13,19 @@ using System.Diagnostics;
@@ -608,15 +608,15 @@ index 5a1efdf..87f9cae 100644
      // Metadata fields removed - now in MetadataService
  
      private CancellationTokenSource tokenSource = new CancellationTokenSource();
-@@ -269,6 +301,7 @@ public class SiriusXMPlayer : IDisposable
-         if (hasChanged)
-         {
-             logger.LogInformation($"Setting current channel to {channelId}");
-+            lastChannelChangeAt = DateTimeOffset.Now;
-             progressTimerManager.MarkChannelChanged();
-             channelChangedSource.Cancel();
-             channelChangedSource = new CancellationTokenSource();
-@@ -498,14 +531,16 @@ public class SiriusXMPlayer : IDisposable
+@@ -286,6 +318,7 @@ public class SiriusXMPlayer : IDisposable
+     private Task OnChannelChanged(string channelId)
+     {
+         logger.LogInformation($"Setting current channel to {channelId}");
++        lastChannelChangeAt = DateTimeOffset.Now;
+         progressTimerManager.MarkChannelChanged();
+         ResetStreamUrlFallback();
+         channelChangedSource.Cancel();
+@@ -486,14 +519,16 @@ public class SiriusXMPlayer : IDisposable
          return channels.First(c => c.Entity.Filename == fileName).Entity;
      }
  
@@ -635,7 +635,7 @@ index 5a1efdf..87f9cae 100644
              var hasPrimary = clients.Any(c => c.IsPrimary);
              if (client != null)
              {
-@@ -515,8 +550,8 @@ public class SiriusXMPlayer : IDisposable
+@@ -503,8 +538,8 @@ public class SiriusXMPlayer : IDisposable
              }
              else
              {
@@ -646,7 +646,7 @@ index 5a1efdf..87f9cae 100644
                  clients.Add(newClient);
                  return newClient;
              }
-@@ -553,14 +588,25 @@ public class SiriusXMPlayer : IDisposable
+@@ -541,14 +576,25 @@ public class SiriusXMPlayer : IDisposable
              var activeClientCount = clients.Count(c => c.IsActive);
              foreach (var c in toDeactivate)
              {
@@ -674,7 +674,7 @@ index 5a1efdf..87f9cae 100644
              }
          }
  
-@@ -594,9 +640,50 @@ public class SiriusXMPlayer : IDisposable
+@@ -582,9 +628,50 @@ public class SiriusXMPlayer : IDisposable
      /// </summary>
      public async Task StreamIcecastAsync(string channelId, HttpContext ctx, CancellationToken ct)
      {
@@ -727,7 +727,7 @@ index 5a1efdf..87f9cae 100644
          if (current == null)
          {
              throw new InvalidOperationException("No channel data available");
-@@ -644,6 +731,12 @@ public class SiriusXMPlayer : IDisposable
+@@ -632,6 +719,12 @@ public class SiriusXMPlayer : IDisposable
  
          int bytesUntilMeta = metaInt ?? int.MaxValue;
  
@@ -740,7 +740,7 @@ index 5a1efdf..87f9cae 100644
          while (!ct.IsCancellationRequested)
          {
              // Force to resend metadata on next segment
-@@ -670,7 +763,13 @@ public class SiriusXMPlayer : IDisposable
+@@ -666,7 +759,13 @@ public class SiriusXMPlayer : IDisposable
                          // Data is already decrypted by the producer
                          if (item.AudioData is not null)
                          {

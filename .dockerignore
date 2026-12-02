@@ -1,0 +1,4 @@
+# Local build output in the upstream checkout would overwrite the restore done
+# inside the image (stale project.assets.json -> NETSDK1064).
+sxm-player/**/bin/
+sxm-player/**/obj/

@@ -15,7 +15,7 @@ and the checkout is gitignored, so the upstream source is not vendored here.
 What this repository does carry is a patch that modifies upstream source at
 image build time, plus new files compiled alongside it. The patch is
 `extras/patches/samo-stability.patch` and it is applied against upstream commit
-`470b35b`. Modified upstream files:
+`eb0668c`. Modified upstream files:
 
   SXMPlayer.Client/SiriusXMPlayer.cs
   SXMPlayer.Client/Services/IcecastStreamer.cs

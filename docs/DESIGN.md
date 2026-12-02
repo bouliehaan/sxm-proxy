@@ -181,7 +181,7 @@ all five.
 
 ## Known upstream bugs
 
-All in `yob15662/sxm-player` at `470b35b`:
+All in `yob15662/sxm-player` at `eb0668c`:
 
 1. **The M3U exporter can kill the whole process.** It registers an `async`
    lambda with `lifetime.ApplicationStarted.Register()`, a sync-callback API, so

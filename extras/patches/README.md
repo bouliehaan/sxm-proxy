@@ -1,4 +1,4 @@
-# Patches against `sxm-player` @ `470b35b`
+# Patches against `sxm-player` @ `eb0668c`
 
 `SamoExtras.cs` and `DecorationsGenre.cs` are *additions* — new files plus one
 anchored `sed` line, which is why they need no diff. The changes here are

@@ -7,7 +7,7 @@ ICY metadata — exactly the shape
 source consumes.
 
 Wraps [yob15662/sxm-player](https://github.com/yob15662/sxm-player) (Apache-2.0,
-pinned at `470b35b`). Nothing here is part of samo-server and samo-server has no
+pinned at `eb0668c`). Nothing here is part of samo-server and samo-server has no
 knowledge of it; the only coupling is a URL.
 
 **Requires an active SiriusXM subscription.** It is reverse-engineered against
@@ -43,7 +43,7 @@ upstream checkout, so fetch that first or the build fails.
 
 ```bash
 git clone https://github.com/yob15662/sxm-player.git sxm-player
-git -C sxm-player checkout 470b35b44de00514f1fd626b06c56367695c6efc
+git -C sxm-player checkout eb0668c91d2c1730e80371198c27cbc8a383c9fe
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 

@@ -520,7 +520,7 @@ public class ProducerLingerTests
         return producer;
     }
 
-    private static bool StartSubscriber(
+    private static Task<bool> StartSubscriber(
         HlsSegmentProducer producer,
         string connectionId,
         CancellationToken disconnect)
@@ -531,12 +531,12 @@ public class ProducerLingerTests
     }
 
     [Fact]
-    public void FirstSubscriber_StartsProducer()
+    public async Task FirstSubscriber_StartsProducer()
     {
         var producer = CreateProducer(TimeSpan.FromSeconds(5));
         using var disconnect = new CancellationTokenSource();
 
-        var wasAlreadyActive = StartSubscriber(producer, "conn-1", disconnect.Token);
+        var wasAlreadyActive = await StartSubscriber(producer, "conn-1", disconnect.Token);
 
         Assert.False(wasAlreadyActive);
         Assert.True(producer.IsActive);
@@ -547,7 +547,7 @@ public class ProducerLingerTests
     {
         var producer = CreateProducer(TimeSpan.FromSeconds(5));
         using var disconnect = new CancellationTokenSource();
-        StartSubscriber(producer, "conn-1", disconnect.Token);
+        await StartSubscriber(producer, "conn-1", disconnect.Token);
 
         await disconnect.CancelAsync();
 
@@ -566,13 +566,13 @@ public class ProducerLingerTests
     {
         var producer = CreateProducer(TimeSpan.FromSeconds(5));
         using var firstConnection = new CancellationTokenSource();
-        StartSubscriber(producer, "conn-1", firstConnection.Token);
+        await StartSubscriber(producer, "conn-1", firstConnection.Token);
 
         await firstConnection.CancelAsync();
         await Task.Delay(100);
 
         using var reconnect = new CancellationTokenSource();
-        var wasAlreadyActive = StartSubscriber(producer, "conn-2", reconnect.Token);
+        var wasAlreadyActive = await StartSubscriber(producer, "conn-2", reconnect.Token);
 
         Assert.True(wasAlreadyActive);
         Assert.True(producer.IsActive);
@@ -583,7 +583,7 @@ public class ProducerLingerTests
     {
         var producer = CreateProducer(TimeSpan.FromMilliseconds(200));
         using var disconnect = new CancellationTokenSource();
-        StartSubscriber(producer, "conn-1", disconnect.Token);
+        await StartSubscriber(producer, "conn-1", disconnect.Token);
         Assert.True(producer.IsActive);
 
         await disconnect.CancelAsync();
@@ -615,14 +615,14 @@ public class ProducerLingerTests
     {
         var producer = CreateProducer(TimeSpan.FromSeconds(5));
         using var firstConnection = new CancellationTokenSource();
-        StartSubscriber(producer, "conn-1", firstConnection.Token);
+        await StartSubscriber(producer, "conn-1", firstConnection.Token);
 
         await firstConnection.CancelAsync();
         await Task.Delay(100);
         Assert.True(producer.IsLingerPending);
 
         using var reconnect = new CancellationTokenSource();
-        StartSubscriber(producer, "conn-2", reconnect.Token);
+        await StartSubscriber(producer, "conn-2", reconnect.Token);
 
         Assert.False(producer.IsLingerPending);
         Assert.True(producer.IsActive);
@@ -637,12 +637,12 @@ public class ProducerLingerTests
     {
         var producer = CreateProducer(TimeSpan.FromSeconds(5));
         using var firstConnection = new CancellationTokenSource();
-        StartSubscriber(producer, "conn-1", firstConnection.Token);
+        await StartSubscriber(producer, "conn-1", firstConnection.Token);
         await firstConnection.CancelAsync();
         await Task.Delay(100);
 
         using var reconnect = new CancellationTokenSource();
-        StartSubscriber(producer, "conn-2", reconnect.Token);
+        await StartSubscriber(producer, "conn-2", reconnect.Token);
         Assert.False(producer.IsLingerPending);
 
         await reconnect.CancelAsync();
