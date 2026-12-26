@@ -763,4 +763,43 @@ public class SelfHealingTests
 
         Assert.False(gate.TryTake(DateTimeOffset.Now));
     }
+
+    [Fact]
+    public void RefusedPassword_IsNotSentAgainForAnHour()
+    {
+        var hold = new LoginHold();
+        var start = DateTimeOffset.Now;
+        var logins = 0;
+
+        // Something asks for the channel list every ten seconds for a day.
+        for (var t = TimeSpan.Zero; t < TimeSpan.FromDays(1); t += TimeSpan.FromSeconds(10))
+        {
+            try
+            {
+                hold.ThrowIfHeld(start + t);
+            }
+            catch (InvalidOperationException)
+            {
+                continue;
+            }
+
+            logins++;
+            hold.Refused(start + t);
+        }
+
+        Assert.InRange(logins, 1, 5);
+    }
+
+    [Fact]
+    public void AcceptedPassword_LiftsTheHold()
+    {
+        var hold = new LoginHold();
+        var now = DateTimeOffset.Now;
+        hold.Refused(now);
+        Assert.Throws<InvalidOperationException>(() => hold.ThrowIfHeld(now + TimeSpan.FromMinutes(59)));
+
+        hold.Accepted();
+        hold.ThrowIfHeld(now);
+        Assert.Equal(now + LoginHold.FirstWait, hold.Refused(now));
+    }
 }

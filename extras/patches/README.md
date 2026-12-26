@@ -148,6 +148,15 @@ A client that has had no audio for `NoAudioLimit` (90s) is disconnected. The
 response used to stay open and silent, which a player cannot tell from a healthy
 stream; a closed one makes it reconnect or fall through to its next source.
 
+### 6. A refused password was sent again every ten seconds
+
+Any 401 during login was treated as a stale token: clear the cache, wait ten
+seconds, try again, and register a new device along the way. When the password
+itself is wrong that never ends, because every request for `/channels` (the
+health check makes one a minute) starts the next round. A refusal of the
+password now stops at once, and `LoginHold` keeps the next attempt an hour away,
+then 2, 4… up to 24. A 401 from an expired token is still retried as before.
+
 ### 1. Listener identity was per-IP, not per-connection
 
 `SXMListener` was a positional record on `IPAddress` alone, so record equality

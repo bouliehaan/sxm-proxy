@@ -1,3 +1,54 @@
+diff --git a/SXMPlayer.Client/APISession.cs b/SXMPlayer.Client/APISession.cs
+index ee954d1..30fc80e 100644
+--- a/SXMPlayer.Client/APISession.cs
++++ b/SXMPlayer.Client/APISession.cs
+@@ -84,6 +84,9 @@ public class APISession
+         return true;
+     }
+ 
++    private readonly LoginHold loginHold = new();
++    private bool passwordInFlight;
++
+     internal async Task ReLogin()
+     {
+         await ClearCache(false);
+@@ -95,6 +98,7 @@ public class APISession
+         await _loginSemaphore.WaitAsync();
+         try
+         {
++            loginHold.ThrowIfHeld(DateTimeOffset.Now);
+             return await LoginIfNecessaryInternal(clearDevice, retryCount);
+         }
+         finally
+@@ -167,7 +171,10 @@ public class APISession
+                 SetAnonymousAccessToken(anon.AccessToken!, DateTimeOffset.Parse(anon.AccessTokenExpiresAt!));
+                 var authData = new Body7 { Handle = username, Password = password };
+                 logger.LogInformation($"Logging with user/password");
++                passwordInFlight = true;
+                 var response = await apiClient.PasswordAsync(authData);
++                passwordInFlight = false;
++                loginHold.Accepted();
+                 SetIdentityGrant(response.Grant!);
+                 await Tools.WriteObject(Tokens, tokensFile, logger);
+                 logger.LogDebug("Persisted new anonymous and identity grant tokens to disk.");
+@@ -204,6 +211,17 @@ public class APISession
+         }
+         catch (ApiException ex)
+         {
++            var passwordRefused = passwordInFlight && ex.StatusCode is (401 or 403);
++            passwordInFlight = false;
++            if (passwordRefused)
++            {
++                // Not a stale token: SiriusXM looked at the password and said no.
++                // It will say no again, so asking again only endangers the account.
++                await ClearCache(false);
++                var until = loginHold.Refused(DateTimeOffset.Now);
++                logger.LogCritical($"SiriusXM refused the username or password. Not trying again before {until:u}; correct it and restart.");
++                throw new InvalidOperationException("SiriusXM refused the username or password.");
++            }
+             if (ex.StatusCode == 401)
+             {
+                 await ClearCache(clearDevice);
 diff --git a/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs b/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
 index cc8c5f7..f718d37 100644
 --- a/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs

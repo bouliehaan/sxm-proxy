@@ -61,3 +61,51 @@ public sealed class FreshSessionGate
         }
     }
 }
+
+/// <summary>
+/// Keeps a refused password from being sent again and again. Upstream retried
+/// every ten seconds, and every request for the channel list or a stream began
+/// the next round: dozens of failed logins on a real account within minutes,
+/// after nothing worse than a changed password. One refusal now means an hour
+/// without another attempt, then 2, 4… up to <see cref="MaxWait"/>.
+/// </summary>
+public sealed class LoginHold
+{
+    public static readonly TimeSpan FirstWait = TimeSpan.FromHours(1);
+    public static readonly TimeSpan MaxWait = TimeSpan.FromHours(24);
+
+    private readonly object _gate = new();
+    private DateTimeOffset _until = DateTimeOffset.MinValue;
+    private TimeSpan _wait = FirstWait;
+
+    /// <summary>Records a refusal and returns when the next attempt is allowed.</summary>
+    public DateTimeOffset Refused(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            _until = now + _wait;
+            _wait = _wait * 2 > MaxWait ? MaxWait : _wait * 2;
+            return _until;
+        }
+    }
+
+    public void Accepted()
+    {
+        lock (_gate)
+        {
+            _until = DateTimeOffset.MinValue;
+            _wait = FirstWait;
+        }
+    }
+
+    public void ThrowIfHeld(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (now < _until)
+            {
+                throw new InvalidOperationException($"SiriusXM refused the username or password; not trying again before {_until:u}.");
+            }
+        }
+    }
+}
