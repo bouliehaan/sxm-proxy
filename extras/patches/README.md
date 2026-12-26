@@ -128,6 +128,26 @@ Pacing is purely output-side. The rate segments are fetched from SiriusXM is
 unchanged, and the producer keeps its segment buffer — that is what absorbs
 SiriusXM's own jitter while the pacer keeps the wire smooth.
 
+### 5. A stale stream never recovered
+
+SiriusXM hands out a primary and a secondary stream URL, and upstream moves to
+the secondary after two "consecutive" stale playlists. Three things turned that
+into a proxy that needed a restart to play again:
+
+- "Consecutive" was only reset by a channel change, never by audio playing. Two
+  unrelated 404s days apart were enough. `OnSegmentPlayable` now resets it.
+- Only a channel change led back to the primary, which never happens when one
+  station is all that is played. A listen that starts after the secondary has
+  been held for `SecondaryUrlHold` (30 min) now tries the primary again.
+- With both stale, upstream logs that audio cannot recover without a fresh
+  session, and carries on without one. It now goes back to the primary and logs
+  in again. `FreshSessionGate` spaces those logins out (1, 2, 4… up to 30
+  minutes), so an outage on SiriusXM's side never becomes a login loop.
+
+A client that has had no audio for `NoAudioLimit` (90s) is disconnected. The
+response used to stay open and silent, which a player cannot tell from a healthy
+stream; a closed one makes it reconnect or fall through to its next source.
+
 ### 1. Listener identity was per-IP, not per-connection
 
 `SXMListener` was a positional record on `IPAddress` alone, so record equality

@@ -41,6 +41,8 @@ COPY extras/DecorationsGenre.cs SXMPlayer.Client/
 # Output pacing (see extras/patches/README.md, cause 4). A new file, so it needs
 # no patch — the diff only wires it into the existing write path.
 COPY extras/StreamPacer.cs SXMPlayer.Client/
+# Spacing between recovery logins (see extras/patches/README.md, cause 5).
+COPY extras/FreshSessionGate.cs SXMPlayer.Client/
 RUN grep -q '^app\.MapStaticAssets();' SXMPlayer.Proxy/Program.cs \
       || { echo "PATCH ANCHOR MISSING: 'app.MapStaticAssets();' not found in Program.cs — upstream changed, update Dockerfile"; exit 1; } \
  && sed -i 's|^app\.MapStaticAssets();|app.MapSamoExtras(sxm);\napp.MapStaticAssets();|' SXMPlayer.Proxy/Program.cs \

@@ -652,3 +652,115 @@ public class ProducerLingerTests
         Assert.True(producer.IsActive);
     }
 }
+
+/// <summary>
+/// The proxy used to wedge: two stale playlists days apart moved it to the
+/// secondary stream URL, only a channel change moved it back, and once the
+/// secondary went stale as well it logged that it needed a new session and
+/// never opened one.
+/// </summary>
+public class SelfHealingTests
+{
+    private sealed class Player : SiriusXMPlayer
+    {
+        public Player(PlayerState state)
+            : base(new Mock<ILogger<SiriusXMPlayer>>().Object, Playlists(state), state)
+        {
+        }
+
+        private static PlaylistService Playlists(PlayerState state) => new(
+            new Mock<ILogger<PlaylistService>>().Object,
+            new Mock<ICurrentChannelService>().Object,
+            new Mock<IStreamTuner>().Object,
+            new Mock<IStreamHttpClient>().Object,
+            new Mock<INowPlayingProvider>().Object,
+            state);
+
+        /// <summary>A stale refresh that isn't swallowed by the debounce.</summary>
+        public void GoStale()
+        {
+            typeof(SiriusXMPlayer)
+                .GetField("lastPlaylistRefresh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(this, DateTimeOffset.MinValue);
+            RequestPlaylistRefresh("test");
+        }
+    }
+
+    [Fact]
+    public void HiccupsWithAudioInBetween_NeverLeaveThePrimaryUrl()
+    {
+        var state = new PlayerState();
+        var player = new Player(state);
+
+        for (var i = 0; i < 10; i++)
+        {
+            player.GoStale();
+            player.OnSegmentPlayable();
+        }
+
+        Assert.False(state.UseSecondaryStreamUrl);
+    }
+
+    [Fact]
+    public void BothUrlsStale_GoesBackToPrimaryAndAsksForANewSession()
+    {
+        var state = new PlayerState();
+        var player = new Player(state);
+
+        player.GoStale();
+        player.GoStale();
+        Assert.True(state.UseSecondaryStreamUrl);
+        Assert.False(player.FreshSessionForTest.TryTake(DateTimeOffset.Now));
+
+        player.GoStale();
+        player.GoStale();
+        Assert.False(state.UseSecondaryStreamUrl);
+        Assert.True(player.FreshSessionForTest.TryTake(DateTimeOffset.Now));
+    }
+
+    [Fact]
+    public void SecondaryUrl_IsLeftAgainAfterAWhile()
+    {
+        var state = new PlayerState();
+        var player = new Player(state);
+        player.GoStale();
+        player.GoStale();
+        var now = DateTimeOffset.Now;
+
+        player.RetryPrimaryUrl(now + TimeSpan.FromMinutes(5));
+        Assert.True(state.UseSecondaryStreamUrl);
+
+        player.RetryPrimaryUrl(now + SiriusXMPlayer.SecondaryUrlHold + TimeSpan.FromMinutes(1));
+        Assert.False(state.UseSecondaryStreamUrl);
+    }
+
+    [Fact]
+    public void NewSessions_AreSpacedOutDuringAnOutage()
+    {
+        var gate = new FreshSessionGate();
+        var start = DateTimeOffset.Now;
+        var logins = 0;
+
+        // Everything stays broken for six hours, asked about every ten seconds.
+        for (var t = TimeSpan.Zero; t < TimeSpan.FromHours(6); t += TimeSpan.FromSeconds(10))
+        {
+            gate.Request();
+            if (gate.TryTake(start + t))
+            {
+                logins++;
+            }
+        }
+
+        Assert.InRange(logins, 5, 18);
+    }
+
+    [Fact]
+    public void NewSession_IsNotOpenedOnceAudioIsBack()
+    {
+        var gate = new FreshSessionGate();
+        gate.Request();
+        gate.Succeeded();
+
+        Assert.False(gate.TryTake(DateTimeOffset.Now));
+    }
+}

@@ -1,5 +1,5 @@
 diff --git a/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs b/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
-index cc8c5f7..0ffbd14 100644
+index cc8c5f7..f718d37 100644
 --- a/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
 +++ b/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
 @@ -31,8 +31,143 @@ public class HlsSegmentProducer
@@ -182,7 +182,15 @@ index cc8c5f7..0ffbd14 100644
                      }
  
                      long segmentSequence = currentMediaSequence;
-@@ -285,6 +428,16 @@ public class HlsSegmentProducer
+@@ -246,6 +389,7 @@ public class HlsSegmentProducer
+                                     {
+                                         var item = new SegmentWorkItem(segmentName, version, segmentSequence, new Memory<byte>(audioData));
+                                         await _fanout.BroadcastAsync(item, combinedCt);
++                                        _player.OnSegmentPlayable();
+                                         segmentsSent++;
+                                         lastMediaSequence = segmentSequence;
+                                     }
+@@ -285,6 +429,16 @@ public class HlsSegmentProducer
          }
          finally
          {
@@ -199,7 +207,7 @@ index cc8c5f7..0ffbd14 100644
              _fanout.CompleteAll(completionError);
  
              lock (_producerLock)
-@@ -292,6 +445,7 @@ public class HlsSegmentProducer
+@@ -292,6 +446,7 @@ public class HlsSegmentProducer
                  _producerStopCts?.Dispose();
                  _producerStopCts = null;
                  _producerTask = null;
@@ -207,7 +215,7 @@ index cc8c5f7..0ffbd14 100644
              }
  
              _logger.LogInformation("Shared HLS segment producer has stopped.");
-@@ -309,10 +463,56 @@ public class HlsSegmentProducer
+@@ -309,10 +464,56 @@ public class HlsSegmentProducer
                  return;
              }
  
@@ -556,8 +564,51 @@ index 3bd56e9..2db087b 100644
      }
  
      /// <summary>
+diff --git a/SXMPlayer.Client/Services/PlayerState.cs b/SXMPlayer.Client/Services/PlayerState.cs
+index 68e50ca..fe63801 100644
+--- a/SXMPlayer.Client/Services/PlayerState.cs
++++ b/SXMPlayer.Client/Services/PlayerState.cs
+@@ -15,6 +15,22 @@ public class PlayerState
+     /// </summary>
+     public const int SecondaryFallbackRefreshThreshold = 2;
+ 
++    /// <summary>When the secondary URL took over; null while on the primary.</summary>
++    public DateTimeOffset? FellBackAt { get; private set; }
++
++    /// <summary>
++    /// A segment was fetched and played, so whatever went stale before it is
++    /// over. Without this "consecutive" counted every hiccup since the last
++    /// channel change, and two of them days apart were enough to fall back.
++    /// </summary>
++    public void RegisterPlayableSegment()
++    {
++        lock (_gate)
++        {
++            _consecutiveStaleRefreshes = 0;
++        }
++    }
++
+     private readonly object _gate = new();
+     private int _consecutiveStaleRefreshes;
+     private bool _useSecondaryStreamUrl;
+@@ -73,6 +89,7 @@ public class PlayerState
+             if (!_useSecondaryStreamUrl && _consecutiveStaleRefreshes >= SecondaryFallbackRefreshThreshold)
+             {
+                 _useSecondaryStreamUrl = true;
++                FellBackAt = DateTimeOffset.Now;
+                 _consecutiveStaleRefreshes = 0;
+                 return (true, observedCount, false);
+             }
+@@ -99,6 +116,7 @@ public class PlayerState
+     /// the reset only when it actually changed).</returns>
+     public bool ResetStreamUrlFallback()
+     {
++        FellBackAt = null;
+         lock (_gate)
+         {
+             _consecutiveStaleRefreshes = 0;
 diff --git a/SXMPlayer.Client/SiriusXMPlayer.cs b/SXMPlayer.Client/SiriusXMPlayer.cs
-index 06515e9..2777d99 100644
+index 06515e9..6761707 100644
 --- a/SXMPlayer.Client/SiriusXMPlayer.cs
 +++ b/SXMPlayer.Client/SiriusXMPlayer.cs
 @@ -13,7 +13,19 @@ using System.Diagnostics;
@@ -608,7 +659,63 @@ index 06515e9..2777d99 100644
      // Metadata fields removed - now in MetadataService
  
      private CancellationTokenSource tokenSource = new CancellationTokenSource();
-@@ -286,6 +318,7 @@ public class SiriusXMPlayer : IDisposable
+@@ -231,6 +263,41 @@ public class SiriusXMPlayer : IDisposable
+ 
+     public const string CURRENT_ID = "current";
+ 
++    /// <summary>How long the secondary stream URL is kept before a fresh listen tries the primary again.</summary>
++    public static readonly TimeSpan SecondaryUrlHold = TimeSpan.FromMinutes(30);
++
++    /// <summary>
++    /// A client that has heard nothing for this long is disconnected. An open
++    /// 200 response with no audio looks healthy to a player, which then sits in
++    /// silence; a closed one makes it reconnect or move on to its next source.
++    /// </summary>
++    public TimeSpan NoAudioLimit { get; set; } = TimeSpan.FromSeconds(90);
++
++    private readonly FreshSessionGate freshSession = new();
++
++    internal FreshSessionGate FreshSessionForTest => freshSession;
++
++    /// <summary>Called by the producer for every segment it hands to the listeners.</summary>
++    public virtual void OnSegmentPlayable()
++    {
++        playerState?.RegisterPlayableSegment();
++        freshSession.Succeeded();
++    }
++
++    /// <summary>
++    /// Goes back to the primary stream URL once the secondary has been held for
++    /// <see cref="SecondaryUrlHold"/>. Only a channel change did that before, so
++    /// a proxy that always plays the same channel stayed on the secondary until
++    /// it was restarted.
++    /// </summary>
++    internal void RetryPrimaryUrl(DateTimeOffset now)
++    {
++        if (playerState.FellBackAt is { } since && now - since >= SecondaryUrlHold)
++        {
++            ResetStreamUrlFallback();
++        }
++    }
++
+     public virtual async Task<string?> GetStreamPlaylist(string channelId, SXMListener? listener, string? alias = null, bool useCache = true, int retries = 0)
+     {
+         var start = Stopwatch.GetTimestamp();
+@@ -242,6 +309,13 @@ public class SiriusXMPlayer : IDisposable
+             retries);
+ 
+         await sxmSessionService.LoginIfNecessary(nameof(GetStreamPlaylist));
++        if (freshSession.TryTake(DateTimeOffset.Now))
++        {
++            logger.LogWarning("Both stream URLs went stale; opening a new SiriusXM session to recover.");
++            await session.ReLogin();
++            sxmSessionService.InitializeActivityTimer();
++            useCache = false;
++        }
+         sxmSessionService.StartStatusChecks();
+         var currentChannel = await metadataService.GetCurrentChannelAsync();
+         logger.LogDebug("Current channel before playlist check - requested={RequestedChannelId} current={CurrentChannelId}", channelId, currentChannel?.Entity.Id);
+@@ -286,6 +360,7 @@ public class SiriusXMPlayer : IDisposable
      private Task OnChannelChanged(string channelId)
      {
          logger.LogInformation($"Setting current channel to {channelId}");
@@ -616,7 +723,19 @@ index 06515e9..2777d99 100644
          progressTimerManager.MarkChannelChanged();
          ResetStreamUrlFallback();
          channelChangedSource.Cancel();
-@@ -486,14 +519,16 @@ public class SiriusXMPlayer : IDisposable
+@@ -348,6 +423,11 @@ public class SiriusXMPlayer : IDisposable
+                         + "without a fresh playlist/session. reason={Reason}",
+                     PlayerState.SecondaryFallbackRefreshThreshold,
+                     reason);
++
++                // So get one: start over on the primary URL, with a new login
++                // as soon as the back-off allows it.
++                playerState.ResetStreamUrlFallback();
++                freshSession.Request();
+             }
+ 
+             playlistService.InvalidatePlaylistCache();
+@@ -486,14 +566,16 @@ public class SiriusXMPlayer : IDisposable
          return channels.First(c => c.Entity.Filename == fileName).Entity;
      }
  
@@ -635,7 +754,7 @@ index 06515e9..2777d99 100644
              var hasPrimary = clients.Any(c => c.IsPrimary);
              if (client != null)
              {
-@@ -503,8 +538,8 @@ public class SiriusXMPlayer : IDisposable
+@@ -503,8 +585,8 @@ public class SiriusXMPlayer : IDisposable
              }
              else
              {
@@ -646,7 +765,7 @@ index 06515e9..2777d99 100644
                  clients.Add(newClient);
                  return newClient;
              }
-@@ -541,14 +576,25 @@ public class SiriusXMPlayer : IDisposable
+@@ -541,14 +623,25 @@ public class SiriusXMPlayer : IDisposable
              var activeClientCount = clients.Count(c => c.IsActive);
              foreach (var c in toDeactivate)
              {
@@ -674,7 +793,7 @@ index 06515e9..2777d99 100644
              }
          }
  
-@@ -582,9 +628,50 @@ public class SiriusXMPlayer : IDisposable
+@@ -582,9 +675,51 @@ public class SiriusXMPlayer : IDisposable
      /// </summary>
      public async Task StreamIcecastAsync(string channelId, HttpContext ctx, CancellationToken ct)
      {
@@ -713,6 +832,7 @@ index 06515e9..2777d99 100644
 +        // common case, not the exception.
 +        if (isChannelChange || !icecastStreamer.IsProducerActive)
 +        {
++            RetryPrimaryUrl(DateTimeOffset.Now);
 +            _ = await GetStreamPlaylist(channelId, listener, alias: CURRENT_ID, useCache: false);
 +            current = await metadataService.GetCurrentChannelAsync();
 +        }
@@ -727,7 +847,7 @@ index 06515e9..2777d99 100644
          if (current == null)
          {
              throw new InvalidOperationException("No channel data available");
-@@ -632,6 +719,12 @@ public class SiriusXMPlayer : IDisposable
+@@ -632,8 +767,27 @@ public class SiriusXMPlayer : IDisposable
  
          int bytesUntilMeta = metaInt ?? int.MaxValue;
  
@@ -737,10 +857,43 @@ index 06515e9..2777d99 100644
 +        // ahead of real time.
 +        var pacer = new StreamPacer();
 +
++        // Restarted by every segment written; see NoAudioLimit.
++        using var silence = CancellationTokenSource.CreateLinkedTokenSource(ct);
++        silence.CancelAfter(NoAudioLimit);
++
          while (!ct.IsCancellationRequested)
          {
++            if (silence.IsCancellationRequested)
++            {
++                logger.LogError(
++                    "No audio for {Seconds:F0}s; closing the stream for {ClientIp} so the player can reconnect or move on.",
++                    NoAudioLimit.TotalSeconds,
++                    ctx.Connection.RemoteIpAddress);
++                break;
++            }
++
              // Force to resend metadata on next segment
-@@ -666,7 +759,13 @@ public class SiriusXMPlayer : IDisposable
+             icecastStreamer.ClearMetadataState();
+ 
+@@ -651,13 +805,15 @@ public class SiriusXMPlayer : IDisposable
+             // restart to take effect).
+             var iterationChannelChanged = channelChangedSource;
+ 
+-            await icecastStreamer.StartHLSReader(segmentQueue.Writer, listener, iterationChannelChanged.Token, ct);
++            // silence.Token rather than ct: closing a silent stream has to unregister
++            // this listener too, or the producer would keep running for nobody.
++            await icecastStreamer.StartHLSReader(segmentQueue.Writer, listener, iterationChannelChanged.Token, silence.Token);
+ 
+             var receivedAnyData = false;
+ 
+             try
+             {
+-                while (await segmentQueue.Reader.WaitToReadAsync(ct))
++                while (await segmentQueue.Reader.WaitToReadAsync(silence.Token))
+                 {
+                     while (segmentQueue.Reader.TryRead(out var item))
+                     {
+@@ -666,8 +822,15 @@ public class SiriusXMPlayer : IDisposable
                          // Data is already decrypted by the producer
                          if (item.AudioData is not null)
                          {
@@ -753,5 +906,16 @@ index 06515e9..2777d99 100644
 +
 +                            bytesUntilMeta = await icecastStreamer.WriteWithIcyAsync(audio, ctx, injectMeta, metaInt ?? int.MaxValue, bytesUntilMeta, ct, pacer);
                              listener.LastActivity = DateTimeOffset.Now;
++                            silence.CancelAfter(NoAudioLimit);
                          }
                          else
+                         {
+@@ -703,7 +866,7 @@ public class SiriusXMPlayer : IDisposable
+             if (!receivedAnyData)
+             {
+                 logger.LogDebug("No HLS segments were produced for this iteration; waiting for producer activity before restart.");
+-                using var waitForDataCts = CancellationTokenSource.CreateLinkedTokenSource(ct, iterationChannelChanged.Token);
++                using var waitForDataCts = CancellationTokenSource.CreateLinkedTokenSource(silence.Token, iterationChannelChanged.Token);
+                 try
+                 {
+                     await icecastStreamer.WaitForProducerActivityAsync(waitForDataCts.Token);
