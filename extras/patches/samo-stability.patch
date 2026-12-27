@@ -50,7 +50,7 @@ index ee954d1..30fc80e 100644
              {
                  await ClearCache(clearDevice);
 diff --git a/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs b/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
-index cc8c5f7..f718d37 100644
+index cc8c5f7..11e835e 100644
 --- a/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
 +++ b/SXMPlayer.Client/Services/Icecast/HlsSegmentProducer.cs
 @@ -31,8 +31,143 @@ public class HlsSegmentProducer
@@ -565,6 +565,72 @@ index 1664503..f88705b 100644
  
          public void Complete(Exception? error = null)
          {
+diff --git a/SXMPlayer.Client/Services/Icecast/StatusProbe.cs b/SXMPlayer.Client/Services/Icecast/StatusProbe.cs
+new file mode 100644
+index 0000000..94a522e
+--- /dev/null
++++ b/SXMPlayer.Client/Services/Icecast/StatusProbe.cs
+@@ -0,0 +1,60 @@
++using System;
++using System.Threading;
++using System.Threading.Tasks;
++using Microsoft.AspNetCore.Http;
++
++namespace SXMPlayer;
++
++/// <summary>
++/// Answers samo-server's periodic title check without tuning.
++/// <para>
++/// The check opens the stream like a listener, reads the headers and one title,
++/// and hangs up, every ten minutes or so, whether or not anybody is listening.
++/// Served as a listener it cost SiriusXM a tune, a playlist and several segments
++/// each time, and a check of one channel could take the proxy away from another
++/// that was being played. It wants no audio, so it gets none: only what is
++/// already known here.
++/// </para>
++/// </summary>
++public static class StatusProbe
++{
++    /// <summary>True for a client that says it is a title check, not a player.</summary>
++    public static bool IsProbe(HttpRequest request)
++        => request.Headers.UserAgent.ToString().Contains("IcyProbe", StringComparison.OrdinalIgnoreCase);
++
++    /// <param name="channelName">Null when the requested channel is not the current one.</param>
++    /// <param name="nowPlaying">Null when the requested channel is not playing.</param>
++    public static async Task AnswerAsync(
++        HttpContext ctx,
++        string? channelName,
++        NowPlayingData? nowPlaying,
++        CancellationToken ct)
++    {
++        var response = ctx.Response;
++        response.ContentType = "audio/aacp";
++        response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
++        if (channelName is not null)
++        {
++            response.Headers["icy-name"] = $"Sirius XM - {IcyHeaderSanitizer.SanitizeHeaderValue(channelName)}";
++        }
++
++        // "-" is what the metadata service reports when it does not know.
++        var hasTitle = nowPlaying is not null && nowPlaying.song is not ("-" or "?" or "");
++        if (!hasTitle || ctx.Request.Headers["Icy-MetaData"].ToString() != "1")
++        {
++            // No icy-metaint, so the client does not wait for a title.
++            response.ContentLength = 0;
++            return;
++        }
++
++        // The shortest valid ICY body: one filler byte where the audio would
++        // be, then the title. A builder of its own, because the listeners'
++        // shared one leaves out a title it sent within the last ten seconds.
++        var title = new IcyMetadataBuilder().BuildMetadataBlock(nowPlaying);
++        var body = new byte[1 + title.Length];
++        title.CopyTo(body, 1);
++        response.Headers["icy-metaint"] = "1";
++        response.ContentLength = body.Length;
++        await response.Body.WriteAsync(body, ct);
++    }
++}
 diff --git a/SXMPlayer.Client/Services/IcecastStreamer.cs b/SXMPlayer.Client/Services/IcecastStreamer.cs
 index 3bd56e9..2db087b 100644
 --- a/SXMPlayer.Client/Services/IcecastStreamer.cs
@@ -659,7 +725,7 @@ index 68e50ca..fe63801 100644
          {
              _consecutiveStaleRefreshes = 0;
 diff --git a/SXMPlayer.Client/SiriusXMPlayer.cs b/SXMPlayer.Client/SiriusXMPlayer.cs
-index 06515e9..6761707 100644
+index 06515e9..38208d8 100644
 --- a/SXMPlayer.Client/SiriusXMPlayer.cs
 +++ b/SXMPlayer.Client/SiriusXMPlayer.cs
 @@ -13,7 +13,19 @@ using System.Diagnostics;
@@ -844,12 +910,26 @@ index 06515e9..6761707 100644
              }
          }
  
-@@ -582,9 +675,51 @@ public class SiriusXMPlayer : IDisposable
+@@ -582,9 +675,65 @@ public class SiriusXMPlayer : IDisposable
      /// </summary>
      public async Task StreamIcecastAsync(string channelId, HttpContext ctx, CancellationToken ct)
      {
 -        var listener = TrackListenerIP(ctx.Connection.RemoteIpAddress!);
 -        _ = await GetStreamPlaylist(channelId, listener, alias: CURRENT_ID, useCache: false);
++        // Before TrackListener: a title check is not a listener, and counting it as
++        // one would keep the SiriusXM session busy as well.
++        if (StatusProbe.IsProbe(ctx.Request))
++        {
++            var known = await metadataService.GetCurrentChannelAsync();
++            var isCurrent = known is not null && (channelId == CURRENT_ID || known.Entity.Id == channelId);
++            await StatusProbe.AnswerAsync(
++                ctx,
++                isCurrent ? known!.Entity.ChannelName : null,
++                isCurrent && icecastStreamer.IsProducerActive ? GetNowPlaying() : null,
++                ct);
++            return;
++        }
++
 +        var listener = TrackListener(ctx.Connection.RemoteIpAddress!, ctx.Connection.Id);
 +
 +        // Both decisions below are made from purely local state before any
@@ -898,7 +978,7 @@ index 06515e9..6761707 100644
          if (current == null)
          {
              throw new InvalidOperationException("No channel data available");
-@@ -632,8 +767,27 @@ public class SiriusXMPlayer : IDisposable
+@@ -632,8 +781,27 @@ public class SiriusXMPlayer : IDisposable
  
          int bytesUntilMeta = metaInt ?? int.MaxValue;
  
@@ -926,7 +1006,7 @@ index 06515e9..6761707 100644
              // Force to resend metadata on next segment
              icecastStreamer.ClearMetadataState();
  
-@@ -651,13 +805,15 @@ public class SiriusXMPlayer : IDisposable
+@@ -651,13 +819,15 @@ public class SiriusXMPlayer : IDisposable
              // restart to take effect).
              var iterationChannelChanged = channelChangedSource;
  
@@ -944,7 +1024,7 @@ index 06515e9..6761707 100644
                  {
                      while (segmentQueue.Reader.TryRead(out var item))
                      {
-@@ -666,8 +822,15 @@ public class SiriusXMPlayer : IDisposable
+@@ -666,8 +836,15 @@ public class SiriusXMPlayer : IDisposable
                          // Data is already decrypted by the producer
                          if (item.AudioData is not null)
                          {
@@ -961,7 +1041,7 @@ index 06515e9..6761707 100644
                          }
                          else
                          {
-@@ -703,7 +866,7 @@ public class SiriusXMPlayer : IDisposable
+@@ -703,7 +880,7 @@ public class SiriusXMPlayer : IDisposable
              if (!receivedAnyData)
              {
                  logger.LogDebug("No HLS segments were produced for this iteration; waiting for producer activity before restart.");

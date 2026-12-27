@@ -157,6 +157,18 @@ health check makes one a minute) starts the next round. A refusal of the
 password now stops at once, and `LoginHold` keeps the next attempt an hour away,
 then 2, 4… up to 24. A 401 from an expired token is still retried as before.
 
+### 7. samo's title check was served as a listener
+
+samo-server checks each station's title every ten minutes or so by opening the
+stream, whether or not anybody is listening. Each check cost SiriusXM a tune, a
+playlist and several segments, and a check of one channel could take the proxy
+away from another that was being played.
+
+`StatusProbe` answers that client (`IcyProbe` in its User-Agent) from local
+state, before it is counted as a listener: the current title while the channel
+it asks about is playing, otherwise a healthy, empty `200`. A check therefore
+says that the proxy is up, not that SiriusXM is; a real listen shows that.
+
 ### 1. Listener identity was per-IP, not per-connection
 
 `SXMListener` was a positional record on `IPAddress` alone, so record equality
@@ -222,11 +234,13 @@ Both decisions are made from local state before any SiriusXM call:
 Apply the patch to the checkout, edit, then diff it back out:
 
 ```bash
-cd sxm-player && git apply ../extras/patches/samo-stability.patch
+cd sxm-player && git apply ../extras/patches/samo-stability.patch && git add -N .
 ```
 
+(`add -N` puts `StatusProbe.cs`, a file the patch creates, in the next diff.)
+
 ```bash
-git -C sxm-player diff > extras/patches/samo-stability.patch && git -C sxm-player checkout -- .
+git -C sxm-player diff > extras/patches/samo-stability.patch && git -C sxm-player reset -q --hard
 ```
 
 Tests live in `extras/SamoStabilityTests.cs` and are a build gate. Run them the

@@ -168,16 +168,18 @@ the live playout off the air with it.
 
 The shared HLS producer also lingers 20s after its last subscriber leaves, so a
 reconnect re-attaches instead of paying a fresh tune plus playlist fetch against
-SiriusXM. Because reconnects are now free, samo's ICY probe and loudness pass
-need no special configuration.
+SiriusXM.
+
+samo's periodic title check is not a listener at all. It is answered from local
+state and never tunes, so with nobody listening the proxy asks SiriusXM for no
+audio. It needs no special configuration, and neither does the loudness pass.
 
 Both were real bugs with real measurements behind them, and fixing them changed
 the logs a great deal and the audio not at all. Worth remembering the next time
 this misbehaves: connection-level churn and byte-level delivery are different
 failures, and the logs only show the first one.
 
-See [extras/patches/README.md](../extras/patches/README.md) for the full account of
-all five.
+See [extras/patches/README.md](../extras/patches/README.md) for the full account.
 
 ## Known upstream bugs
 

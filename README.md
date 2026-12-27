@@ -73,7 +73,8 @@ http://<server>:7717/icecast/<channel-guid>
 ```
 
 samo's ICY probe picks up now-playing from the same endpoint, so the channel
-gets real track info rather than a bare label. Give the source `RoleShow` on a
+gets real track info rather than a bare label. It gets a title only while the
+channel is playing: a probe never tunes SiriusXM by itself. Give the source `RoleShow` on a
 schedule rule rather than rotation — if the proxy dies, the slot falls through
 instead of wedging the channel on a dead source.
 

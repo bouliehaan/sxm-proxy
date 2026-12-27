@@ -803,3 +803,69 @@ public class SelfHealingTests
         Assert.Equal(now + LoginHold.FirstWait, hold.Refused(now));
     }
 }
+
+/// <summary>
+/// samo-server's title check opens the stream every ten minutes or so with
+/// nobody listening. It gets its answer from local state, never from a tune.
+/// </summary>
+public class StatusProbeTests
+{
+    private const string ProbeAgent = "Samo Server/0.1 IcyProbe";
+
+    private static Microsoft.AspNetCore.Http.DefaultHttpContext Request(string userAgent)
+    {
+        var ctx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        ctx.Request.Headers.UserAgent = userAgent;
+        ctx.Request.Headers["Icy-MetaData"] = "1";
+        ctx.Response.Body = new System.IO.MemoryStream();
+        return ctx;
+    }
+
+    private static byte[] Body(Microsoft.AspNetCore.Http.HttpContext ctx) =>
+        ((System.IO.MemoryStream)ctx.Response.Body).ToArray();
+
+    [Theory]
+    [InlineData(ProbeAgent, true)]
+    [InlineData("Lavf/61.7.100", false)]
+    [InlineData("samo-server/loudness", false)]
+    [InlineData("Samo Server/0.1", false)]
+    [InlineData("", false)]
+    public void OnlyTheTitleCheck_IsAProbe(string userAgent, bool expected)
+    {
+        Assert.Equal(expected, StatusProbe.IsProbe(Request(userAgent).Request));
+    }
+
+    [Fact]
+    public async Task WhilePlaying_TheAnswerCarriesTheTitle()
+    {
+        var ctx = Request(ProbeAgent);
+
+        await StatusProbe.AnswerAsync(
+            ctx, "Example Channel", new NowPlayingData("Example Channel", "Artist", "Song", null), CancellationToken.None);
+
+        // Read it the way samo does: skip icy-metaint bytes, one length byte, then the block.
+        var body = Body(ctx);
+        var interval = int.Parse(ctx.Response.Headers["icy-metaint"].ToString());
+        var length = body[interval] * 16;
+        var block = System.Text.Encoding.UTF8.GetString(body, interval + 1, length).TrimEnd('\0');
+        Assert.Equal("StreamTitle='Artist - Song';", block);
+        Assert.Equal(body.Length, ctx.Response.ContentLength);
+        Assert.Equal("Sirius XM - Example Channel", ctx.Response.Headers["icy-name"].ToString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // what the metadata service reports after a timeout
+    public async Task WithNoTitle_TheAnswerIsHealthyAndEmpty(bool placeholder)
+    {
+        var ctx = Request(ProbeAgent);
+
+        await StatusProbe.AnswerAsync(
+            ctx, null, placeholder ? new NowPlayingData("-", "-", "-", null) : null, CancellationToken.None);
+
+        Assert.Equal(200, ctx.Response.StatusCode);
+        Assert.Equal("audio/aacp", ctx.Response.ContentType);
+        Assert.False(ctx.Response.Headers.ContainsKey("icy-metaint"));
+        Assert.Empty(Body(ctx));
+    }
+}
