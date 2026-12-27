@@ -39,7 +39,7 @@ public class ListenerIdentityTests
     {
         // Everything samo runs reaches the proxy from the docker bridge
         // gateway, so this is the real-world shape: one address, many clients.
-        var ip = IPAddress.Parse("172.21.0.1");
+        var ip = IPAddress.Parse("192.0.2.1");
 
         var ffmpeg = new SXMListener(ip, "conn-ffmpeg");
         var icyProbe = new SXMListener(ip, "conn-icyprobe");
@@ -50,7 +50,7 @@ public class ListenerIdentityTests
     [Fact]
     public void ListenersFromOneIp_WithSameConnectionId_AreEqual()
     {
-        var ip = IPAddress.Parse("172.21.0.1");
+        var ip = IPAddress.Parse("192.0.2.1");
 
         Assert.Equal(new SXMListener(ip, "conn-a"), new SXMListener(ip, "conn-a"));
     }
@@ -63,7 +63,7 @@ public class ListenerIdentityTests
     public async Task UnregisterByListener_LeavesSiblingConnectionFromSameIpSubscribed()
     {
         var hub = new SegmentFanoutHub(() => { });
-        var ip = IPAddress.Parse("172.21.0.1");
+        var ip = IPAddress.Parse("192.0.2.1");
         var playout = new SXMListener(ip, "conn-ffmpeg");
         var probe = new SXMListener(ip, "conn-icyprobe");
 
@@ -94,7 +94,7 @@ public class ListenerIdentityTests
     public async Task UnregisterByListener_WithLegacyIpOnlyIdentity_DropsEverySubscriptionFromThatIp()
     {
         var hub = new SegmentFanoutHub(() => { });
-        var ip = IPAddress.Parse("172.21.0.1");
+        var ip = IPAddress.Parse("192.0.2.1");
 
         // No connection id — the pre-fix shape.
         var playout = new SXMListener(ip);
@@ -274,7 +274,7 @@ public class BurstOnConnectTests
         new(name, "v1", 1, new Memory<byte>(new byte[] { 1, 2, 3 }));
 
     private static SXMListener Listener(string connectionId) =>
-        new(IPAddress.Parse("172.21.0.1"), connectionId);
+        new(IPAddress.Parse("192.0.2.1"), connectionId);
 
     /// <summary>
     /// The exact failure that was still audible after the first fix deployed.
@@ -428,7 +428,7 @@ public class PrebufferStartSequenceTests
     }
 
     /// <summary>
-    /// The real numbers measured against Elvis Radio: a 1845-segment window.
+    /// The real numbers measured against one channel: a 1845-segment window.
     /// The old code handed over exactly one segment out of 1845.
     /// </summary>
     [Fact]
@@ -479,7 +479,7 @@ public class PrebufferStartSequenceTests
     /// <summary>
     /// A missing #EXT-X-MEDIA-SEQUENCE parses as -1. The clamp must still bound
     /// the emission — without it the producer would dump the entire window,
-    /// which on Elvis Radio is about five hours of audio in one burst.
+    /// which on one channel was about five hours of audio in one burst.
     /// </summary>
     [Fact]
     public void MissingMediaSequence_StillBoundsTheBurst()
@@ -525,7 +525,7 @@ public class ProducerLingerTests
         string connectionId,
         CancellationToken disconnect)
     {
-        var listener = new SXMListener(IPAddress.Parse("172.21.0.1"), connectionId);
+        var listener = new SXMListener(IPAddress.Parse("192.0.2.1"), connectionId);
         var queue = System.Threading.Channels.Channel.CreateUnbounded<SegmentWorkItem>();
         return producer.StartProducer(queue.Writer, NoChannel, listener, CancellationToken.None, disconnect);
     }

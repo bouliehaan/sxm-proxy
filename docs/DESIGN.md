@@ -27,7 +27,7 @@ the lineup is fetched **once per process lifetime** no matter how much anyone
 browses. `/channels` and `/ui` therefore generate zero SiriusXM requests.
 
 This is deliberate. Unattended, repetitive traffic is what gets an account
-flagged, and the same subscription is the one in the car. For the same reason the
+flagged. For the same reason the
 healthcheck hits `/channels` (cached, free) rather than pulling bytes from
 `/icecast/` — a streaming probe would detect a dead session, but only by opening
 a real stream against their servers every interval, forever. Not worth it. A dead

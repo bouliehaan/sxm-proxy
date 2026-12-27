@@ -127,7 +127,7 @@ index cc8c5f7..f718d37 100644
 +    /// <para>
 +    /// This is the difference between a stream a real-time consumer can play
 +    /// and one it cannot. SiriusXM's playlist carries a very deep window —
-+    /// Elvis Radio returns 1845 segments, about five hours — and the original
++    /// one channel returned 1845 segments, about five hours — and the original
 +    /// calculation started on the FINAL one. The client then received exactly
 +    /// one ~10s segment every ~10s, in lockstep with its own playback, with no
 +    /// cushion whatsoever: measured on the wire as a 356KB burst every 11.3s

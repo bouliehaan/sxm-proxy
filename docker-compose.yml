@@ -61,8 +61,7 @@ services:
       # A streaming probe would prove more — it is the only thing that detects a
       # dead SiriusXM session — but it would also open a real stream against
       # their servers every interval, forever. That is exactly the kind of
-      # unattended traffic that gets an account flagged, and this subscription
-      # is also the one in the car. Not worth it.
+      # unattended traffic that gets an account flagged. Not worth it.
       #
       # /channels is served from the in-process cache, so this costs SiriusXM
       # nothing and still catches the failure that actually happens: the process

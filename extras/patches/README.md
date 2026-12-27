@@ -25,7 +25,7 @@ would.
 lastMediaSequence = currentMediaSequence + lines.Count(s => s.Trim().EndsWith(".aac")) - 2;
 ```
 
-SiriusXM's playlist window is very deep — Elvis Radio returns **1845 segments**,
+SiriusXM's playlist window is very deep — one channel returned **1845 segments**,
 about five hours — and this discards all but the final one. The client then
 received exactly one ~10s segment every ~10s, in lockstep with its own playback
 and with zero cushion. Measured on the wire:
@@ -174,7 +174,7 @@ All four collapsed into a single `SXMListener`. `SegmentFanoutHub.Unregister`
 matches on listener equality, so when `UpdateClientActivity` swept any one of
 them as inactive it dropped **every** subscription from that IP — taking the
 live playout off the air. In the logs that read as
-`Removing inactive client 172.21.0.1 from HLS producer fanout` immediately
+`Removing inactive client 192.0.2.1 from HLS producer fanout` immediately
 followed by a dead stream.
 
 `SXMListener` now carries Kestrel's `ConnectionId`. Sibling connections are
